@@ -68,14 +68,15 @@ const QUALITY_CHIP_LABELS = {
 
 /* ---- Data loading ---- */
 async function loadData() {
-  const [cube, geographic, lenders, quality, investor] = await Promise.all([
+  const [cube, geographic, lenders, quality, investor, ratetype] = await Promise.all([
     fetch("data/cube.json").then(r => r.json()),
     fetch("data/geographic.json").then(r => r.json()),
     fetch("data/lenders.json").then(r => r.json()),
     fetch("data/quality.json").then(r => r.json()),
     fetch("data/investor.json").then(r => r.json()),
+    fetch("data/ratetype.json").then(r => r.json()),
   ]);
-  data = { cube, geographic, lenders, quality, investor };
+  data = { cube, geographic, lenders, quality, investor, ratetype };
 
   // Build lookup indexes for fast filtering
   data.lenderIndex = buildIndex(lenders.cube, "l");
@@ -83,6 +84,7 @@ async function loadData() {
   data.countyIndex = buildIndex(geographic.county_cube, "fips");
   data.investorStateIndex = buildIndex(investor.state_cube, "state");
   data.investorCountyIndex = buildIndex(investor.county_cube, "fips");
+  data.rateTypeStateIndex = buildIndex(ratetype.state_cube, "state");
 
   renderAll();
 }
@@ -194,6 +196,7 @@ function onFilterChange() {
   renderGeographic();
   renderQuality();
   renderInvestor();
+  renderRateType();
 }
 
 /* ---- Navigation ---- */
@@ -248,6 +251,7 @@ function renderAll() {
   renderGeographic();
   renderQuality();
   renderInvestor();
+  renderRateType();
 }
 
 function renderNational() {
@@ -1038,6 +1042,182 @@ function initInvestorControls() {
   });
 }
 
+/* ---- Rate Type tab (Fixed vs ARM) ---- */
+function renderRateType() {
+  if (!data.ratetype) return;
+
+  const labels = data.ratetype.labels;
+  const order = data.ratetype.order; // ["Fixed","ARM","Exempt"]
+
+  // The national cube carries loan_type (t) + purpose (p), so loanType and
+  // loanPurpose Overview filters apply here. Year filtering is left off the
+  // time-series charts (they always span all years) but applies to the
+  // summary cards so a selected year still reads through.
+  const matchesTP = r =>
+    (filters.loanType == null || r.t === filters.loanType) &&
+    (filters.loanPurpose == null || r.p === filters.loanPurpose);
+
+  renderFilterChips("ratetype-filters",
+    "Charts span all years. Overview filters (year, loan type, purpose) apply here too.");
+
+  const cube = data.ratetype.national_cube.filter(matchesTP);
+
+  // --- Per-year aggregates by rate type (ignores year filter) ---
+  const byYear = {}; // y -> { rt -> {c,s,r,rc} }
+  for (const r of cube) {
+    if (!byYear[r.y]) byYear[r.y] = {};
+    if (!byYear[r.y][r.rt]) byYear[r.y][r.rt] = { c: 0, s: 0, r: 0, rc: 0 };
+    const b = byYear[r.y][r.rt];
+    b.c += r.c; b.s += r.s; b.r += r.r; b.rc += r.rc;
+  }
+  const years = Object.keys(byYear).sort();
+  const rtTotal = (y, rt) => byYear[y][rt] || { c: 0, s: 0, r: 0, rc: 0 };
+  const yearAll = y => order.reduce((s, rt) => s + rtTotal(y, rt).c, 0);
+
+  // --- Summary cards (respect year filter if set) ---
+  const sumYears = filters.year != null ? years.filter(y => y === filters.year) : years;
+  let allC = 0, armC = 0, armS = 0;
+  let fixR = 0, fixRC = 0, armR = 0, armRC = 0;
+  for (const y of sumYears) {
+    for (const rt of order) {
+      const b = rtTotal(y, rt);
+      allC += b.c;
+      if (rt === "ARM") { armC += b.c; armS += b.s; armR += b.r; armRC += b.rc; }
+      if (rt === "Fixed") { fixR += b.r; fixRC += b.rc; }
+    }
+  }
+  const armShare = allC ? armC / allC * 100 : null;
+  const avgArmRate = armRC ? armR / armRC : null;
+  const avgFixRate = fixRC ? fixR / fixRC : null;
+  const spread = (avgArmRate != null && avgFixRate != null) ? avgArmRate - avgFixRate : null;
+  const armVolStr = armS >= 1e12 ? "$" + (armS / 1e12).toFixed(2) + "T" : fmt.billions(armS / 1e9);
+
+  document.getElementById("ratetype-summary").innerHTML = `
+    <div class="stat-card"><div class="label">ARM Share</div><div class="value">${armShare != null ? fmt.pct(armShare) : "—"}</div>
+      <div class="sub">of originated loans</div></div>
+    <div class="stat-card"><div class="label">ARM Originations</div><div class="value">${fmt.num(armC)}</div></div>
+    <div class="stat-card"><div class="label">ARM Volume</div><div class="value">${armVolStr}</div></div>
+    <div class="stat-card"><div class="label">Avg ARM Rate</div><div class="value">${avgArmRate != null ? fmt.rate(avgArmRate) : "—"}</div></div>
+    <div class="stat-card"><div class="label">Avg Fixed Rate</div><div class="value">${avgFixRate != null ? fmt.rate(avgFixRate) : "—"}</div></div>
+    <div class="stat-card"><div class="label">ARM &minus; Fixed Spread</div><div class="value">${spread != null ? (spread >= 0 ? "+" : "") + spread.toFixed(2) + " pts" : "—"}</div></div>
+  `;
+
+  // --- ARM share over time (line) ---
+  renderTimeSeries("chart-rt-share",
+    years,
+    [{ label: "ARM share (%)", data: years.map(y => yearAll(y) ? rtTotal(y, "ARM").c / yearAll(y) * 100 : null), color: RATE_TYPE_COLOR.ARM }],
+    "ARM Share of Originations"
+  );
+  disableTimeSeriesClick("chart-rt-share");
+
+  // --- Fixed vs ARM volume (stacked area) ---
+  const volSeries = {
+    years,
+    entries: order
+      .filter(rt => years.some(y => rtTotal(y, rt).c > 0))
+      .map(rt => ({ code: rt, label: labels.rate_type[rt] || rt, data: years.map(y => rtTotal(y, rt).c) })),
+  };
+  renderFilterStackedArea("chart-rt-volume", volSeries.years, volSeries.entries,
+    "Fixed vs ARM Originations", "_rtVolume", null);
+  recolorStackedArea("chart-rt-volume", volSeries.entries.map(e => RATE_TYPE_COLOR[e.code]));
+  disableStackedAreaClick("chart-rt-volume");
+
+  // --- Avg rate: Fixed vs ARM over time (two lines) ---
+  renderTimeSeries("chart-rt-rate",
+    years,
+    [
+      { label: "Fixed avg rate (%)", data: years.map(y => { const b = rtTotal(y, "Fixed"); return b.rc ? b.r / b.rc : null; }), color: RATE_TYPE_COLOR.Fixed },
+      { label: "ARM avg rate (%)", data: years.map(y => { const b = rtTotal(y, "ARM"); return b.rc ? b.r / b.rc : null; }), color: RATE_TYPE_COLOR.ARM },
+    ],
+    "Avg Interest Rate: Fixed vs ARM"
+  );
+  disableTimeSeriesClick("chart-rt-rate");
+
+  // --- ARM share by loan type over time (one line per loan type) ---
+  const byYearType = {}; // y -> t -> { all, arm }
+  for (const r of cube) {
+    if (!byYearType[r.y]) byYearType[r.y] = {};
+    if (!byYearType[r.y][r.t]) byYearType[r.y][r.t] = { all: 0, arm: 0 };
+    byYearType[r.y][r.t].all += r.c;
+    if (r.rt === "ARM") byYearType[r.y][r.t].arm += r.c;
+  }
+  const typeCodes = ["1", "2", "3", "4"].filter(t =>
+    filters.loanType == null ? years.some(y => byYearType[y]?.[t]?.all) : t === filters.loanType);
+  renderTimeSeries("chart-rt-bytype",
+    years,
+    typeCodes.map((t, i) => ({
+      label: labels.loan_type[t] || t,
+      data: years.map(y => { const b = byYearType[y]?.[t]; return b && b.all ? b.arm / b.all * 100 : null; }),
+      color: COLORS[i % COLORS.length],
+    })),
+    "ARM Share by Loan Type (%)"
+  );
+  disableTimeSeriesClick("chart-rt-bytype");
+
+  // --- Top states by ARM share (state cube; respects year filter only) ---
+  document.getElementById("ratetype-state-title").textContent =
+    filters.year != null ? `Top States by ARM Share — ${filters.year}` : "Top States by ARM Share";
+
+  const stateStats = [];
+  for (const [state, rows] of Object.entries(data.rateTypeStateIndex)) {
+    let sAll = 0, sArm = 0, sArmVol = 0;
+    for (const r of rows) {
+      if (filters.year != null && r.y !== filters.year) continue;
+      sAll += r.c;
+      if (r.rt === "ARM") { sArm += r.c; sArmVol += r.s; }
+    }
+    if (sAll < 1000) continue;
+    stateStats.push({
+      state, all: sAll, arm: sArm, armVol: sArmVol,
+      share: sAll ? sArm / sAll * 100 : 0,
+      avgLoan: sArm ? sArmVol / sArm : null,
+    });
+  }
+  stateStats.sort((a, b) => b.share - a.share);
+  document.getElementById("table-ratetype-states").querySelector("tbody").innerHTML =
+    stateStats.map(s => `
+      <tr>
+        <td><strong>${s.state}</strong> <span style="color:var(--text-secondary);font-size:0.8rem">${STATE_NAMES[s.state] || ""}</span></td>
+        <td class="num" data-sort="${s.arm}">${fmt.num(s.arm)}</td>
+        <td class="num" data-sort="${s.all}">${fmt.num(s.all)}</td>
+        <td class="num" data-sort="${s.share}">${fmt.pct(s.share)}</td>
+        <td class="num" data-sort="${s.armVol}">${fmt.billions(s.armVol / 1e9)}</td>
+        <td class="num" data-sort="${s.avgLoan ?? -1}">${fmt.dollar(s.avgLoan)}</td>
+      </tr>
+    `).join("");
+  makeSortable(document.getElementById("table-ratetype-states"));
+}
+
+// Turn off the year-filtering click handler that renderTimeSeries installs —
+// the Rate Type charts are display-only trend views spanning all years.
+function disableTimeSeriesClick(id) {
+  const c = charts[id];
+  if (!c) return;
+  c.options.onClick = null;
+  c.options.onHover = evt => { evt.native.target.style.cursor = "default"; };
+  c.update("none");
+}
+
+function disableStackedAreaClick(id) {
+  const c = charts[id];
+  if (!c) return;
+  c.options.onClick = null;
+  c.options.onHover = evt => { evt.native.target.style.cursor = "default"; };
+  c.update("none");
+}
+
+// Recolor a stacked-area chart's datasets to fixed per-series colors.
+function recolorStackedArea(id, colors) {
+  const c = charts[id];
+  if (!c) return;
+  c.data.datasets.forEach((ds, i) => {
+    const col = colors[i] || COLORS[i % COLORS.length];
+    ds.borderColor = col;
+    ds.backgroundColor = col + "cc";
+  });
+  c.update("none");
+}
+
 /* ---- Chart helpers (Chart.js) ---- */
 const COLORS = [
   "#2563eb","#16a34a","#ea580c","#9333ea","#dc2626",
@@ -1047,6 +1227,10 @@ const COLORS_MUTED = [
   "#93b4f4","#86d4a0","#f4b88a","#c999f0","#f09393",
   "#7dd3e3","#e4cf7a","#e08daf","#a5a0f0","#7dd4b5"
 ];
+
+// Stable colors per rate type, independent of render order. Defined after
+// COLORS so it can reference it at module-eval time.
+const RATE_TYPE_COLOR = { Fixed: COLORS[0], ARM: COLORS[2], Exempt: "#94a3b8" };
 
 function destroyChart(id) {
   if (charts[id]) { charts[id].destroy(); delete charts[id]; }
