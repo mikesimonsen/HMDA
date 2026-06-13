@@ -1,5 +1,7 @@
 # Data files (too large for git)
 hmda.db
+hmda.db-shm
+hmda.db-wal
 *.zip
 # Large HMDA text extract
 2025_combined_mlar_header.txt

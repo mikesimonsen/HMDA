@@ -21,6 +21,7 @@
   <a href="#" data-section="sec-counties">Top Counties</a>
   <a href="#" data-section="sec-quality">Loan Quality</a>
   <a href="#" data-section="sec-investor">Investors</a>
+  <a href="#" data-section="sec-ratetype">Rate Type</a>
   <a href="#" data-section="sec-compare">Compare States</a>
 </nav>
 
@@ -370,6 +371,78 @@
             </tr>
           </thead>
           <tbody><tr><td colspan="7" class="loading">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ RATE TYPE (FIXED vs ARM) ============ -->
+  <div id="sec-ratetype" class="section">
+
+    <div class="card">
+      <h2>Fixed vs ARM</h2>
+      <p style="color:var(--text-secondary); font-size:0.9rem; margin:0;">
+        HMDA has no explicit fixed/adjustable flag. Rate type is derived from
+        <strong>intro_rate_period</strong> (months until the first rate adjustment): a populated
+        value means the rate resets &rarr; <strong>ARM</strong> (hybrid ARMs like 5/1 &amp; 7/1, plus
+        variable HELOCs); blank/NA means <strong>Fixed</strong>. <em>Exempt</em> covers small filers
+        under the partial reporting exemption. Restricted to <strong>originated loans</strong>, where
+        the distinction is meaningful. Overview filters (year, loan type, purpose) apply here.
+      </p>
+    </div>
+
+    <div id="ratetype-filters" class="active-filters">
+      <span class="filter-hint">Click a segment on the volume chart to filter by year. Overview filters apply here too.</span>
+    </div>
+
+    <div id="ratetype-summary" class="stats-grid">
+      <div class="stat-card"><div class="label">Loading rate-type data...</div></div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h2>ARM Share Over Time</h2>
+        <p class="chart-click-hint">% of originated loans that are adjustable-rate</p>
+        <div class="chart-container"><canvas id="chart-rt-share"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Fixed vs ARM Volume</h2>
+        <p class="chart-click-hint">Originations by rate type. Click a band to filter by year.</p>
+        <div class="chart-container"><canvas id="chart-rt-volume"></canvas></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <h2>Avg Rate: Fixed vs ARM</h2>
+        <p class="chart-click-hint">The fixed/ARM rate spread over time</p>
+        <div class="chart-container"><canvas id="chart-rt-rate"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>ARM Share by Loan Type</h2>
+        <p class="chart-click-hint">% adjustable within each loan type, over time</p>
+        <div class="chart-container"><canvas id="chart-rt-bytype"></canvas></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 id="ratetype-state-title">Top States by ARM Share</h2>
+      <p style="color:var(--text-secondary); font-size:0.85rem; margin:0 0 0.75rem;">
+        Min 1,000 originations to qualify.
+      </p>
+      <div style="overflow-x: auto;">
+        <table id="table-ratetype-states">
+          <thead>
+            <tr>
+              <th>State</th>
+              <th class="num">ARM Originations</th>
+              <th class="num">All Originations</th>
+              <th class="num">ARM Share</th>
+              <th class="num">ARM Volume</th>
+              <th class="num">Avg ARM Loan</th>
+            </tr>
+          </thead>
+          <tbody><tr><td colspan="6" class="loading">Loading...</td></tr></tbody>
         </table>
       </div>
     </div>
